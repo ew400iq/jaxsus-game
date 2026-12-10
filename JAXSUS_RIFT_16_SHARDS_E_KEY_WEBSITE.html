@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JAXSUS — Enter the Rift</title>
+<style>
+  :root { color-scheme: dark; --cyan:#4de8ff; --gold:#ffd76a; --panel:rgba(8,16,35,.82); }
+  * { box-sizing:border-box }
+  body { margin:0; background:#050916; color:#eef7ff; font-family:Inter,system-ui,Segoe UI,Arial,sans-serif; overflow:hidden; }
+  #game-wrap { position:relative; width:100vw; height:100vh; min-height:480px; display:grid; place-items:center; }
+  canvas { width:min(100vw, calc(100vh * 16 / 9)); height:min(100vh, calc(100vw * 9 / 16)); display:block; background:#101d35; border:1px solid #263d65; box-shadow:0 0 70px #0b8bba33; }
+  .hud { position:absolute; top:14px; left:50%; transform:translateX(-50%); width:min(94vw,1100px); display:flex; justify-content:space-between; align-items:flex-start; gap:10px; pointer-events:none; }
+  .brand,.stats,.hint { background:var(--panel); border:1px solid #34527b; border-radius:14px; padding:10px 14px; backdrop-filter:blur(8px); box-shadow:0 8px 30px #0005; }
+  .brand strong { letter-spacing:4px; color:var(--cyan); font-size:20px; text-shadow:0 0 16px #4de8ff88; }
+  .brand small { display:block; color:#9bb2d5; font-size:10px; letter-spacing:2px; margin-top:2px; }
+  .stats { display:flex; gap:18px; font-weight:700; font-size:14px; }
+  .stats span { color:var(--gold); }
+  .hint { color:#b9cce7; font-size:12px; line-height:1.5; max-width:240px; }
+  .overlay { position:absolute; inset:0; display:grid; place-items:center; background:radial-gradient(circle at 50% 40%,#142b4ddd,#030713ed 72%); }
+  .card { width:min(90vw,540px); padding:30px; border:1px solid #4a759e; border-radius:22px; background:linear-gradient(145deg,#122443f2,#080f21f5); box-shadow:0 20px 90px #000a,0 0 45px #2edbff22; text-align:center; }
+  .eyebrow { color:var(--cyan); letter-spacing:4px; font-size:11px; font-weight:800; }
+  h1 { margin:8px 0 4px; font-size:clamp(42px,8vw,68px); letter-spacing:7px; line-height:1; text-shadow:0 0 24px #4de8ff66; }
+  .subtitle { color:#b5c9e7; margin:12px auto 22px; line-height:1.55; max-width:420px; }
+  button { border:0; border-radius:12px; padding:14px 26px; color:#06101e; background:linear-gradient(90deg,#4de8ff,#8bffdc); font-weight:900; letter-spacing:1px; cursor:pointer; box-shadow:0 8px 24px #4de8ff44; }
+  button:hover { transform:translateY(-1px); filter:brightness(1.08); }
+  .tips { color:#8ea8cb; font-size:12px; margin-top:18px; line-height:1.7; }
+  #toast { position:absolute; bottom:22px; left:50%; transform:translateX(-50%); padding:10px 16px; border:1px solid #3b668b; border-radius:30px; background:#07152be8; color:#d8f7ff; font-size:13px; opacity:0; transition:opacity .25s; pointer-events:none; }
+  #toast.show { opacity:1; }
+  @media(max-width:650px){ .hint{display:none}.stats{gap:9px;font-size:11px;padding:9px}.brand{padding:8px 10px}.brand strong{font-size:16px} }
+</style>
+</head>
+<body>
+<div id="game-wrap">
+  <canvas id="game" width="1280" height="720" aria-label="JAXUS playable game"></canvas>
+  <div class="hud">
+    <div class="brand"><strong>JAXUS</strong><small>ENTER THE RIFT • 1,000,000 LEVELS</small></div>
+    <div class="stats">
+      <div>HEALTH <span id="health">100</span></div>
+      <div>SHARDS <span id="shards">0/16</span></div>
+      <div>LEVEL <span id="wave">1</span></div><div>TIME <span id="timer">11:59</span></div><div>RIFT AMMO <span id="ammo">30</span></div>
+    </div>
+    <div class="hint">MOVE: WASD / ARROWS<br> DASH: SPACE<br>ATTACK: CLICK or F<br>PORTAL: E<br>Collect all 16 shards, then enter the portal.</div>
+  </div>
+  <div id="start" class="overlay">
+    <div class="card">
+      <div class="eyebrow">A NEW WORLD IS OPENING</div>
+      <h1>JAXUS</h1>
+      <div style="color:#75eaff;font-weight:800;letter-spacing:3px">RIFT RUNNER</div>
+      <p class="subtitle">Survive up to 1,000,000 increasingly difficult Rifts. Collect the shards, manage your health and ammo, then press H at the portal before the 12-minute timer runs out.</p>
+      <button id="startBtn">ENTER THE RIFT</button>
+      <div class="tips">WASD / Arrow Keys: move • Space: dash • F / click: attack • E: enter portal<br>Beat each level in under 12 minutes. Every Rift gets harder.</div>
+    </div>
+  </div>
+  <div id="end" class="overlay" style="display:none">
+    <div class="card">
+      <div class="eyebrow" id="endEyebrow">RIFT COMPLETE</div>
+      <h1 id="endTitle">VICTORY</h1>
+      <p class="subtitle" id="endText">You escaped the Rift.</p>
+      <button id="againBtn">RETRY LEVEL</button>
+    </div>
+  </div>
+  <div id="toast"></div>
+</div>
+<script>
+(() => {
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+const W=canvas.width,H=canvas.height;
+let WORLD_W=2000,WORLD_H=1200,cameraX=0,cameraY=0;
+const keys={}, mouse={x:W/2,y:H/2,down:false};
+let state='menu', last=0, time=0, toastTimer=0, shake=0;
+const ui={health:document.getElementById('health'),shards:document.getElementById('shards'),wave:document.getElementById('wave'),timer:document.getElementById('timer'),ammo:document.getElementById('ammo'),start:document.getElementById('start'),end:document.getElementById('end'),toast:document.getElementById('toast')};
+let currentLevel=1;
+let player, enemies, shards, particles, obstacles, portal, score, wave, spawnClock, attackClock, ammo, levelTime, levelMapScale;
+const rand=(a,b)=>a+Math.random()*(b-a);
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function say(s){ui.toast.textContent=s;ui.toast.classList.add('show');toastTimer=2.2;}
+function reset(){
+ const mapGrowth=Math.min(6000,(currentLevel-1)*35);
+ WORLD_W=2000+mapGrowth;
+ WORLD_H=1200+Math.floor(mapGrowth*.55);
+ player={x:Math.round(WORLD_W*.22),y:WORLD_H/2,r:17,hp:Math.max(40,100-Math.floor((currentLevel-1)/25)),speed:255,face:0,dash:0,dashCd:0,invuln:0};
+ levelTime=720;
+ ammo=Math.max(5,30-Math.floor((currentLevel-1)/5));
+ enemies=[];shards=[];particles=[];obstacles=[];score=0;wave=1;spawnClock=0;attackClock=0;shake=0;
+
+ // Build a larger arena with open lanes between cover.
+ const obstacleCount=Math.min(42,14+Math.floor(currentLevel/3));
+ for(let i=0;i<obstacleCount;i++){
+   const w=rand(90,190),h=rand(26,48);
+   const x=rand(170,WORLD_W-260),y=rand(130,WORLD_H-100);
+   if(Math.hypot(x-player.x,y-player.y)>150 &&
+      Math.hypot(x-(WORLD_W-130),y-WORLD_H/2)>150){
+     obstacles.push({x,y,w,h});
+   }
+ }
+ portal={x:WORLD_W-130,y:WORLD_H/2,r:38,active:false,prompted:false};
+
+ // Spread all 16 shards across the expanded map.
+ for(let i=0;i<16;i++){
+   let x,y,tries=0;
+   do{
+     x=rand(110,WORLD_W-110);
+     y=rand(115,WORLD_H-90);
+     tries++;
+   }while(tries<80&&(Math.hypot(x-player.x,y-player.y)<180 ||
+      Math.hypot(x-portal.x,y-portal.y)<100 ||
+      obstacles.some(o=>x>o.x-35&&x<o.x+o.w+35&&y>o.y-35&&y<o.y+o.h+35)));
+   shards.push({x,y,r:11,phase:i,got:false});
+ }
+
+ // Every Rift starts with at least 36 enemies.
+ const startingEnemies=Math.min(60,36+Math.floor((currentLevel-1)/10));
+ for(let i=0;i<startingEnemies;i++) spawnEnemy(true);
+ cameraX=Math.max(0,Math.min(WORLD_W-W,player.x-W/2));
+ cameraY=Math.max(0,Math.min(WORLD_H-H,player.y-H/2));
+ updateHud();
+}
+function updateHud(){
+ ui.health.textContent=Math.max(0,Math.ceil(player.hp));
+ ui.shards.textContent=shards.filter(s=>s.got).length+'/'+shards.length;
+ ui.wave.textContent=currentLevel.toLocaleString();
+ ui.timer.textContent=Math.max(0,Math.floor(levelTime/60)).toString().padStart(2,'0')+':'+Math.max(0,Math.floor(levelTime%60)).toString().padStart(2,'0');
+ ui.ammo.textContent=ammo;
+}
+function spawnEnemy(weak=false){
+ const edge=Math.floor(rand(0,4));
+ const x=edge===0?35:edge===1?WORLD_W-35:rand(45,WORLD_W-45);
+ const y=edge===2?85:edge===3?WORLD_H-35:rand(100,WORLD_H-45);
+ const scale=1+Math.min(4,(currentLevel-1)*0.0002);
+ enemies.push({x,y,r:weak?14:17,hp:Math.ceil((weak?2:3)*scale),speed:(weak?74:83+currentLevel*.45)*Math.min(2.8,scale),hit:0,flash:0,phase:rand(0,6)});
+}
+function burst(x,y,color,n=12){for(let i=0;i<n;i++){let a=rand(0,Math.PI*2),s=rand(45,220);particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.25,.7),max:.7,color,r:rand(2,5)});}}
+function blocked(x,y,r){
+ if(x<r+15||x>WORLD_W-r-15||y<r+85||y>WORLD_H-r-20)return true;
+ return obstacles.some(o=>x+r>o.x&&x-r<o.x+o.w&&y+r>o.y&&y-r<o.y+o.h);
+}
+function movePlayer(dx,dy,dt){
+ let len=Math.hypot(dx,dy)||1;dx/=len;dy/=len;
+ if(dx||dy)player.face=Math.atan2(dy,dx);
+ let speed=player.speed*(player.dash>0?2.8:1);
+ let nx=player.x+dx*speed*dt,ny=player.y+dy*speed*dt;
+ if(!blocked(nx,player.y,player.r))player.x=nx;
+ if(!blocked(player.x,ny,player.r))player.y=ny;
+}
+function attack(){
+ if(state!=='play'||attackClock>0)return;
+ if(ammo<=0){say('OUT OF AMMO! Collect shards to get +2 ammo.');attackClock=.5;return;}
+ ammo--;
+ updateHud();
+ attackClock=.34;
+ const range=210, a=player.face;
+ let hitAny=false;
+ enemies.forEach(e=>{
+  let d=dist(player,e),ang=Math.atan2(e.y-player.y,e.x-player.x);
+  let diff=Math.atan2(Math.sin(ang-a),Math.cos(ang-a));
+  if(d<range+e.r&&Math.abs(diff)<1.15){e.hp--;e.flash=.16;let push=Math.max(0,1-d/range)*48;e.x+=Math.cos(a)*push;e.y+=Math.sin(a)*push;burst(e.x,e.y,'#67eaff',5);hitAny=true;if(e.hp<=0){burst(e.x,e.y,'#ffb85e',18);score+=100;}}
+ });
+ enemies=enemies.filter(e=>e.hp>0);
+ if(hitAny) say('Rift strike landed!');
+}
+function dash(){
+ if(player.dashCd<=0){player.dash=.16;player.dashCd=1.05;player.invuln=.2;burst(player.x,player.y,'#5deaff',8);}
+}
+function finish(win){
+ state='end';ui.end.style.display='grid';
+ document.getElementById('endEyebrow').textContent=win?'RIFT COMPLETE':'RUN ENDED';
+ document.getElementById('endTitle').textContent=win?'VICTORY':'TRY AGAIN';
+ document.getElementById('endText').textContent=win?`You escaped with ${score} points. JAXUS is only getting started.`:'The Rift Guards overwhelmed you. Regroup and jump back in.';
+}
+function enterNextRift(){
+ if(state!=='play')return;
+ if(!portal.active){
+   say('Collect all 16 shards before entering the portal!');
+   return;
+ }
+ if(dist(player,portal)>player.r+portal.r+55){
+   say('Move closer to the portal, then press E!');
+   return;
+ }
+ if(currentLevel>=1000000){
+   state='end';
+   ui.end.style.display='grid';
+   document.getElementById('endEyebrow').textContent='ONE MILLION RIFTS CONQUERED';
+   document.getElementById('endTitle').textContent='ULTIMATE VICTORY';
+   document.getElementById('endText').textContent='You cleared all 1,000,000 Rifts. JAXUS champion!';
+   document.getElementById('againBtn').style.display='none';
+   return;
+ }
+ currentLevel++;
+ reset();
+ say('RIFT '+currentLevel+' — SURVIVE, COLLECT 16 SHARDS, AND PRESS E!');
+}
+
+function update(dt){
+ if(state!=='play')return;
+ time+=dt;levelTime-=dt;if(levelTime<=0){levelTime=0;finish(false);return;}attackClock=Math.max(0,attackClock-dt);player.dash=Math.max(0,player.dash-dt);player.dashCd=Math.max(0,player.dashCd-dt);player.invuln=Math.max(0,player.invuln-dt);
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
+ let dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ movePlayer(dx,dy,dt);
+ if(mouse.down||keys.f)attack();
+ spawnClock+=dt;
+ if(spawnClock>Math.max(.65,4.5-currentLevel*.025)&&enemies.length<Math.min(35,4+Math.floor(currentLevel*.7))){spawnEnemy();spawnClock=0;}
+ enemies.forEach(e=>{
+  let d=dist(e,player)||1,dx=(player.x-e.x)/d,dy=(player.y-e.y)/d;
+  e.phase+=dt*3;e.flash=Math.max(0,e.flash-dt);e.hit=Math.max(0,e.hit-dt);
+  let speed=e.speed*(d<95?.55:1);
+  let nx=e.x+dx*speed*dt,ny=e.y+dy*speed*dt;
+  if(!blocked(nx,e.y,e.r))e.x=nx;if(!blocked(e.x,ny,e.r))e.y=ny;
+  if(d<player.r+e.r+4&&player.invuln<=0&&e.hit<=0){player.hp-=12;e.hit=.85;player.invuln=.45;shake=9;burst(player.x,player.y,'#ff557e',10);say('You got hit! Keep moving.');}
+ });
+ shards.forEach(s=>{if(!s.got&&Math.hypot(player.x-s.x,player.y-s.y)<player.r+s.r+5){s.got=true;score+=250;ammo=Math.min(60,ammo+2);updateHud();burst(s.x,s.y,'#ffe36e',22);say('Rift Shard collected! +2 ammo');}});
+ if(shards.every(s=>s.got)&&!portal.active){portal.active=true;say('PORTAL UNLOCKED! Reach the glowing gate.');}
+ if(portal.active&&dist(player,portal)<player.r+portal.r+55&&!keys.h){
+   if(!portal.prompted){say('PRESS H TO ENTER THE NEXT RIFT!');portal.prompted=true;}
+ } else if(!portal.active){portal.prompted=false;}
+ particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=Math.pow(.04,dt);p.vy*=Math.pow(.04,dt);p.life-=dt;});
+ particles=particles.filter(p=>p.life>0);
+ if(player.hp<=0)finish(false);
+ 
+ updateHud();
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)ui.toast.classList.remove('show');}
+ shake=Math.max(0,shake-dt*30);
+}
+function draw(){
+ cameraX=Math.max(0,Math.min(WORLD_W-W,player.x-W/2));
+ cameraY=Math.max(0,Math.min(WORLD_H-H,player.y-H/2));
+ ctx.save();
+ ctx.clearRect(0,0,W,H);
+ ctx.save();
+ if(shake)ctx.translate(rand(-shake,shake),rand(-shake,shake));
+ ctx.translate(-cameraX,-cameraY);
+ // Deep-space arena
+ let g=ctx.createLinearGradient(0,0,W,H);g.addColorStop(0,'#142847');g.addColorStop(.55,'#101b35');g.addColorStop(1,'#171735');ctx.fillStyle=g;ctx.fillRect(0,0,WORLD_W,WORLD_H);
+ // Star/grid field
+ ctx.strokeStyle='#70a9d51a';ctx.lineWidth=1;
+ for(let x=20;x<WORLD_W;x+=48){ctx.beginPath();ctx.moveTo(x,85);ctx.lineTo(x,WORLD_H-20);ctx.stroke();}
+ for(let y=85;y<WORLD_H;y+=48){ctx.beginPath();ctx.moveTo(15,y);ctx.lineTo(WORLD_W-15,y);ctx.stroke();}
+ for(let i=0;i<220;i++){let x=(i*197)%WORLD_W,y=95+(i*113)%(WORLD_H-110);ctx.fillStyle='#b4e8ff55';ctx.fillRect(x,y,2,2);}
+ // Expanded arena border
+ ctx.strokeStyle='#4de8ff55';ctx.lineWidth=3;ctx.strokeRect(15,85,WORLD_W-30,WORLD_H-105);
+ // Ruins
+ obstacles.forEach(o=>{ctx.fillStyle='#263d5b';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.strokeStyle='#52799c';ctx.lineWidth=2;ctx.strokeRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#6a9bb733';ctx.fillRect(o.x+5,o.y+5,o.w-10,5);});
+ // Portal
+ let pulse=1+Math.sin(time*3)*.12;
+ ctx.save();ctx.translate(portal.x,portal.y);ctx.scale(pulse,pulse);
+ ctx.shadowBlur=portal.active?35:8;ctx.shadowColor=portal.active?'#65ffe0':'#536987';
+ ctx.strokeStyle=portal.active?'#75ffe1':'#61738f';ctx.lineWidth=7;ctx.beginPath();ctx.ellipse(0,0,23,35,0,0,Math.PI*2);ctx.stroke();
+ ctx.fillStyle=portal.active?'#42f6cf44':'#61738f22';ctx.beginPath();ctx.ellipse(0,0,18,29,0,0,Math.PI*2);ctx.fill();ctx.restore();ctx.shadowBlur=0;
+ if(portal.active){ctx.fillStyle='#a8fff0';ctx.font='bold 13px Arial';ctx.textAlign='center';ctx.fillText('EXIT',portal.x,portal.y+53);}
+ // Shards
+ shards.forEach(s=>{if(s.got)return;let bob=Math.sin(time*3+s.phase)*4;ctx.save();ctx.translate(s.x,s.y+bob);ctx.rotate(time*.8+s.phase);ctx.shadowBlur=20;ctx.shadowColor='#ffe36e';ctx.fillStyle='#ffe36e';ctx.beginPath();ctx.moveTo(0,-13);ctx.lineTo(10,0);ctx.lineTo(0,13);ctx.lineTo(-10,0);ctx.closePath();ctx.fill();ctx.restore();});
+ // Enemies
+ enemies.forEach(e=>{ctx.save();ctx.translate(e.x,e.y);ctx.shadowBlur=18;ctx.shadowColor='#ff557e';ctx.fillStyle=e.flash?'#fff':'#d84b79';ctx.beginPath();ctx.arc(0,0,e.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#32132e';ctx.beginPath();ctx.arc(-5,-2,3,0,Math.PI*2);ctx.arc(5,-2,3,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#ff9ab4';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,4,6,.15,Math.PI-.15);ctx.stroke();ctx.restore();});
+ // Particles
+ particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();});ctx.globalAlpha=1;
+ // Player shadow and avatar
+ ctx.save();ctx.translate(player.x,player.y);
+ ctx.fillStyle='#0008';ctx.beginPath();ctx.ellipse(0,13,19,8,0,0,Math.PI*2);ctx.fill();
+ ctx.shadowBlur=24;ctx.shadowColor='#4de8ff';ctx.fillStyle=player.invuln>0?'#ffffff':'#4de8ff';ctx.beginPath();ctx.arc(0,0,player.r,0,Math.PI*2);ctx.fill();
+ ctx.shadowBlur=0;ctx.fillStyle='#12334b';ctx.beginPath();ctx.arc(0,0,9,0,Math.PI*2);ctx.fill();
+ ctx.rotate(player.face);ctx.fillStyle='#dfffff';ctx.beginPath();ctx.moveTo(11,0);ctx.lineTo(3,-5);ctx.lineTo(3,5);ctx.closePath();ctx.fill();ctx.restore();
+ // Attack arc
+ if(attackClock>.18){ctx.strokeStyle='#a5f8ff';ctx.lineWidth=7;ctx.globalAlpha=.65;ctx.beginPath();ctx.arc(player.x,player.y,65,player.face-.8,player.face+.8);ctx.stroke();ctx.globalAlpha=1;}
+ ctx.restore(); // close world camera
+ ctx.restore(); // close frame transform
+}
+function loop(ts){let dt=Math.min(.033,(ts-last)/1000||0);last=ts;update(dt);draw();requestAnimationFrame(loop);}
+document.addEventListener('keydown',e=>{let k=e.key.toLowerCase();keys[k]=true;if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault();if(k===' '&&state==='play')dash();if(k==='f'&&state==='play')attack();
+ if((k==='e'||k==='h')&&state==='play'&&!e.repeat){e.preventDefault();enterNextRift();}});
+document.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('mousemove',e=>{let r=canvas.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;});
+canvas.addEventListener('mousedown',()=>{mouse.down=true;if(state==='play')player.face=Math.atan2(mouse.y+cameraY-player.y,mouse.x+cameraX-player.x);});
+window.addEventListener('mouseup',()=>mouse.down=false);
+document.getElementById('startBtn').onclick=()=>{currentLevel=1;reset();state='play';ui.start.style.display='none';say('Find all 16 Rift Shards!');};
+document.getElementById('againBtn').onclick=()=>{
+ const title=document.getElementById('endTitle').textContent;
+ if(title.includes('COMPLETE')){
+   if(currentLevel>=1000000)currentLevel=1;else currentLevel++;
+ } 
+ ui.end.style.display='none';reset(currentLevel);state='play';say('RIFT '+currentLevel+' — SURVIVE AND ESCAPE!');
+};
+reset(1);requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
